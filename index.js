@@ -4,6 +4,13 @@ const fs = require('fs');
 const cron = require('node-cron');
 
 const DATA_FILE = '/data/data.json';
+const LIMITS = {
+  cooldown: { min: 0, max: 3600 },
+  dailyLimit: { min: 1, max: 15 },
+  pointsFirst: { min: 1, max: 100 },
+  pointsLater: { min: 1, max: 50 },
+  gameTimeout: { min: 30, max: 600 }
+};
 
 const WORDS = [
   'apple','brave','crane','drove','eagle','flame','grape','house','input','joker',
@@ -44,6 +51,20 @@ function saveData(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
+function clampSettings(settings) {
+  settings.cooldown = Math.min(Math.max(settings.cooldown, LIMITS.cooldown.min), LIMITS.cooldown.max);
+  settings.dailyLimit = Math.min(Math.max(settings.dailyLimit, LIMITS.dailyLimit.min), LIMITS.dailyLimit.max);
+  settings.pointsFirst = Math.min(Math.max(settings.pointsFirst, LIMITS.pointsFirst.min), LIMITS.pointsFirst.max);
+  settings.pointsLater = Math.min(Math.max(settings.pointsLater, LIMITS.pointsLater.min), LIMITS.pointsLater.max);
+  settings.gameTimeout = Math.min(Math.max(settings.gameTimeout, LIMITS.gameTimeout.min), LIMITS.gameTimeout.max);
+
+  if (settings.pointsLater > settings.pointsFirst) {
+    settings.pointsLater = settings.pointsFirst;
+  }
+
+  return settings;
+}
+
 function getGuildSettings(data, guildId) {
   if (!data.guilds[guildId]) {
     data.guilds[guildId] = {
@@ -55,6 +76,7 @@ function getGuildSettings(data, guildId) {
   if (!data.guilds[guildId].settings) {
     data.guilds[guildId].settings = { ...DEFAULT_SETTINGS };
   }
+  clampSettings(data.guilds[guildId].settings);
   return data.guilds[guildId];
 }
 
@@ -270,11 +292,11 @@ async function handleSettings(interaction) {
     const embed = new EmbedBuilder()
       .setTitle('Wordlur Settings')
       .addFields(
-        { name: 'Cooldown', value: `${s.cooldown}s`, inline: true },
-        { name: 'Daily Limit', value: `${s.dailyLimit}`, inline: true },
-        { name: 'First Guess Points', value: `${s.pointsFirst}`, inline: true },
-        { name: 'Later Guess Points', value: `${s.pointsLater}`, inline: true },
-        { name: 'Game Timeout', value: `${s.gameTimeout}s`, inline: true },
+        { name: 'Cooldown', value: `${s.cooldown}s (max ${LIMITS.cooldown.max})`, inline: true },
+        { name: 'Daily Limit', value: `${s.dailyLimit} (max ${LIMITS.dailyLimit.max})`, inline: true },
+        { name: 'First Guess Points', value: `${s.pointsFirst} (max ${LIMITS.pointsFirst.max})`, inline: true },
+        { name: 'Later Guess Points', value: `${s.pointsLater} (max ${LIMITS.pointsLater.max})`, inline: true },
+        { name: 'Game Timeout', value: `${s.gameTimeout}s (max ${LIMITS.gameTimeout.max})`, inline: true },
         { name: 'Main Channel', value: guild.mainChannel ? `<#${guild.mainChannel}>` : 'Not set', inline: true },
         { name: 'Weekly Role', value: s.weeklyRole ? `<@&${s.weeklyRole}>` : 'Not set', inline: true }
       )
@@ -282,17 +304,54 @@ async function handleSettings(interaction) {
     return interaction.reply({ embeds: [embed], ephemeral: true });
   }
 
-  if (sub === 'cooldown') guild.settings.cooldown = interaction.options.getInteger('seconds');
-  else if (sub === 'daily_limit') guild.settings.dailyLimit = interaction.options.getInteger('count');
-  else if (sub === 'points_first') guild.settings.pointsFirst = interaction.options.getInteger('points');
-  else if (sub === 'points_later') guild.settings.pointsLater = interaction.options.getInteger('points');
-  else if (sub === 'game_timeout') guild.settings.gameTimeout = interaction.options.getInteger('seconds');
+  if (sub === 'cooldown') {
+    const val = interaction.options.getInteger('seconds');
+    if (val > LIMITS.cooldown.max) {
+      return interaction.reply({ content: `Cooldown cannot exceed ${LIMITS.cooldown.max} seconds (1 hour).`, ephemeral: true });
+    }
+    guild.settings.cooldown = val;
+  }
+  else if (sub === 'daily_limit') {
+    const val = interaction.options.getInteger('count');
+    if (val > LIMITS.dailyLimit.max) {
+      return interaction.reply({ content: `Daily limit cannot exceed ${LIMITS.dailyLimit.max} games.`, ephemeral: true });
+    }
+    guild.settings.dailyLimit = val;
+  }
+  else if (sub === 'points_first') {
+    const val = interaction.options.getInteger('points');
+    if (val > LIMITS.pointsFirst.max) {
+      return interaction.reply({ content: `First-guess points cannot exceed ${LIMITS.pointsFirst.max}.`, ephemeral: true });
+    }
+    guild.settings.pointsFirst = val;
+    if (guild.settings.pointsLater > val) {
+      guild.settings.pointsLater = val;
+    }
+  }
+  else if (sub === 'points_later') {
+    const val = interaction.options.getInteger('points');
+    if (val > LIMITS.pointsLater.max) {
+      return interaction.reply({ content: `Later-guess points cannot exceed ${LIMITS.pointsLater.max}.`, ephemeral: true });
+    }
+    if (val > guild.settings.pointsFirst) {
+      return interaction.reply({ content: `Later-guess points cannot exceed first-guess points (${guild.settings.pointsFirst}).`, ephemeral: true });
+    }
+    guild.settings.pointsLater = val;
+  }
+  else if (sub === 'game_timeout') {
+    const val = interaction.options.getInteger('seconds');
+    if (val > LIMITS.gameTimeout.max) {
+      return interaction.reply({ content: `Game timeout cannot exceed ${LIMITS.gameTimeout.max} seconds (10 minutes).`, ephemeral: true });
+    }
+    guild.settings.gameTimeout = val;
+  }
   else if (sub === 'weekly_role') {
     const role = interaction.options.getRole('role');
     if (!role) return interaction.reply({ content: 'Role not found.', ephemeral: true });
     guild.settings.weeklyRole = role.id;
   }
 
+  clampSettings(guild.settings);
   saveData(data);
   await interaction.reply({ content: `Updated **${sub}** successfully.`, ephemeral: true });
 }
