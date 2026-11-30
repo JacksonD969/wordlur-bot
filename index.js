@@ -121,10 +121,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
     else if (interaction.commandName === 'channel') await handleChannel(interaction);
   } catch (err) {
     console.error(err);
+    const msg = `Error: ${err.message}`.slice(0, 1900);
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred.', ephemeral: true }).catch(() => {});
+      await interaction.followUp({ content: msg, ephemeral: true }).catch(() => {});
     } else {
-      await interaction.reply({ content: 'An error occurred.', ephemeral: true }).catch(() => {});
+      await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
     }
   }
 });
@@ -253,6 +254,9 @@ async function handleLeaderboard(interaction) {
 }
 
 async function handleSettings(interaction) {
+  if (!interaction.memberPermissions) {
+    return interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+  }
   if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
     return interaction.reply({ content: 'You need Manage Server permission.', ephemeral: true });
   }
@@ -283,13 +287,20 @@ async function handleSettings(interaction) {
   else if (sub === 'points_first') guild.settings.pointsFirst = interaction.options.getInteger('points');
   else if (sub === 'points_later') guild.settings.pointsLater = interaction.options.getInteger('points');
   else if (sub === 'game_timeout') guild.settings.gameTimeout = interaction.options.getInteger('seconds');
-  else if (sub === 'weekly_role') guild.settings.weeklyRole = interaction.options.getRole('role').id;
+  else if (sub === 'weekly_role') {
+    const role = interaction.options.getRole('role');
+    if (!role) return interaction.reply({ content: 'Role not found.', ephemeral: true });
+    guild.settings.weeklyRole = role.id;
+  }
 
   saveData(data);
   await interaction.reply({ content: `Updated **${sub}** successfully.`, ephemeral: true });
 }
 
 async function handleChannel(interaction) {
+  if (!interaction.memberPermissions) {
+    return interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+  }
   if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageChannels)) {
     return interaction.reply({ content: 'You need Manage Channels permission.', ephemeral: true });
   }
@@ -298,6 +309,10 @@ async function handleChannel(interaction) {
   const guild = getGuildSettings(data, interaction.guildId);
   const sub = interaction.options.getSubcommand();
   const channel = interaction.options.getChannel('channel');
+
+  if (!channel) {
+    return interaction.reply({ content: 'Channel not found.', ephemeral: true });
+  }
 
   if (sub === 'setup') {
     guild.mainChannel = channel.id;
